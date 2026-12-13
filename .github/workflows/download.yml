@@ -64,7 +64,10 @@ jobs:
             TAG="${GITHUB_REF#refs/tags/dl-}"
             VID="${TAG%%-*}"
             EPS="${TAG#*-}"
-            if [[ "$EPS" == "$TAG" ]]; then EPS="1"; fi
+            # only accept episode-like strings (digits, ranges, commas, all); else default to 1
+            if [[ ! "$EPS" =~ ^[0-9,~\-]+$ && "$EPS" != "all" ]]; then
+              EPS="1"
+            fi
           fi
           echo "video_id=$VID" >> "$GITHUB_OUTPUT"
           echo "episodes=$EPS" >> "$GITHUB_OUTPUT"
