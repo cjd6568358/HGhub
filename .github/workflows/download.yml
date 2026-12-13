@@ -29,10 +29,10 @@ on:
         type: boolean
         default: true
       keep_ts:
-        description: '生成 MP4 后是否保留 TS'
+        description: '生成 MP4 后是否保留 TS（默认关闭，只留 MP4）'
         required: false
         type: boolean
-        default: true
+        default: false
 
   # CLI fallback: push a tag like dl-12-1 or dl-2833-all to trigger.
   push:
@@ -91,13 +91,38 @@ jobs:
           CATEGORY:   ${{ steps.params.outputs.category }}
           CONCURRENCY: ${{ inputs.concurrency || '8' }}
           REMUX_MP4:  ${{ (inputs.remux_mp4 || github.ref_type == 'tag') && '1' || '0' }}
-          KEEP_TS:    ${{ (github.ref_type == 'tag' || inputs.keep_ts) && '1' || '0' }}
+          KEEP_TS:    ${{ inputs.keep_ts && '1' || '0' }}
           OUT_DIR:    action-output
           TIMEOUT_MS: 30000
           RETRY:      3
         run: |
           set -o pipefail
           timeout 75m node scripts/action-download.mjs 2>&1 | tee download.log
+
+      - name: Verify MP4 playable
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(action-output/*/*/*.mp4)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "NO_MP4_FOUND"
+            exit 1
+          fi
+          echo "Found ${#files[@]} MP4 file(s)"
+          for f in "${files[@]}"; do
+            echo "=== VERIFY $f ==="
+            # 1) container / codec must be readable
+            ffprobe -v error -select_streams v:0 \
+              -show_entries format=format_name,duration,size \
+              -show_entries stream=codec_name,width,height,nb_frames \
+              -of default=noprint_wrappers=1 "$f"
+            # 2) full decode test: any corrupt frame -> non-zero exit
+            ffmpeg -v error -xerror -i "$f" -f null - </dev/null
+            echo "DECODE_OK $f"
+          done
+          echo "ALL_MP4_PLAYABLE"
 
       - name: Upload videos
         if: always()
