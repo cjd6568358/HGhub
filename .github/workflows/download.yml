@@ -1,6 +1,7 @@
 name: Download drama (HLS to TS/MP4)
 
 on:
+  # Web UI: run manually with parameter inputs (recommended).
   workflow_dispatch:
     inputs:
       video_id:
@@ -33,6 +34,11 @@ on:
         type: boolean
         default: true
 
+  # CLI fallback: push a tag like dl-12-1 or dl-2833-all to trigger.
+  push:
+    tags:
+      - 'dl-*'
+
 permissions:
   contents: read
 
@@ -47,8 +53,26 @@ jobs:
         with:
           node-version: 22
 
+      - name: Resolve inputs (tag or workflow_dispatch)
+        id: params
+        shell: bash
+        run: |
+          VID="${{ inputs.video_id }}"
+          EPS="${{ inputs.episodes }}"
+          CAT="${{ inputs.category }}"
+          if [[ -z "$VID" && "${GITHUB_REF}" == refs/tags/dl-* ]]; then
+            TAG="${GITHUB_REF#refs/tags/dl-}"
+            VID="${TAG%%-*}"
+            EPS="${TAG#*-}"
+            if [[ "$EPS" == "$TAG" ]]; then EPS="1"; fi
+          fi
+          echo "video_id=$VID" >> "$GITHUB_OUTPUT"
+          echo "episodes=$EPS" >> "$GITHUB_OUTPUT"
+          echo "category=$CAT" >> "$GITHUB_OUTPUT"
+          echo "resolved: id=$VID ep=$EPS cat=$CAT"
+
       - name: Install ffmpeg
-        if: inputs.remux_mp4
+        if: inputs.remux_mp4 || github.ref_type == 'tag'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
@@ -62,12 +86,12 @@ jobs:
 
       - name: Download, decrypt, merge
         env:
-          VIDEO_ID:   ${{ inputs.video_id }}
-          EPISODES:   ${{ inputs.episodes }}
-          CATEGORY:   ${{ inputs.category }}
-          CONCURRENCY: ${{ inputs.concurrency }}
-          REMUX_MP4:  ${{ inputs.remux_mp4 && '1' || '0' }}
-          KEEP_TS:    ${{ inputs.keep_ts && '1' || '0' }}
+          VIDEO_ID:   ${{ steps.params.outputs.video_id }}
+          EPISODES:   ${{ steps.params.outputs.episodes }}
+          CATEGORY:   ${{ steps.params.outputs.category }}
+          CONCURRENCY: ${{ inputs.concurrency || '8' }}
+          REMUX_MP4:  ${{ (inputs.remux_mp4 || github.ref_type == 'tag') && '1' || '0' }}
+          KEEP_TS:    ${{ (github.ref_type == 'tag' || inputs.keep_ts) && '1' || '0' }}
           OUT_DIR:    action-output
           TIMEOUT_MS: 30000
           RETRY:      3
@@ -79,7 +103,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: drama-${{ inputs.video_id }}
+          name: drama-${{ steps.params.outputs.video_id }}
           path: action-output
           if-no-files-found: warn
           retention-days: 30
@@ -88,7 +112,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: download-log-${{ inputs.video_id }}
+          name: download-log-${{ steps.params.outputs.video_id }}
           path: download.log
           if-no-files-found: warn
           retention-days: 7
